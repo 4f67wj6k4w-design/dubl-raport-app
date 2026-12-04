@@ -1,8 +1,8 @@
 /* Фоновый модуль приложения ГК КРАШМАШ: хранит страницы, чтобы они открывались без интернета.
    Данные (запросы к серверу Google) НЕ кэшируются — они всегда идут напрямую. */
-var VER = "krm-v2-3";
+var VER = "krm-v2-4";
 var SHELL = ["./index.html", "./dsk.html", "./director.html", "./exec.html", "./auth.js", "./pwa.js", "./config.js", "./dostup.html",
-  "./tema.css", "./tema.js", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
+  "./tema.css", "./tema.js", "./budget.js", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(VER).then(function (c) {
     return Promise.all(SHELL.map(function (u) { return c.add(new Request(u, { cache: "reload" })).catch(function () {}); }));
@@ -24,7 +24,8 @@ self.addEventListener("fetch", function (e) {
     return res;
   }).catch(function () {
     return caches.match(req, { ignoreSearch: true }).then(function (r) {
-      return r || caches.match("./index.html");
+      // без сети открываем ту же страницу; страницу прораба — только если запрошена страница, а не файл
+      return r || (req.mode === "navigate" ? caches.match("./index.html") : Response.error());
     });
   }));
 });

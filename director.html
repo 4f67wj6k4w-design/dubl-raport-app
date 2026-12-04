@@ -2,6 +2,8 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; frame-src https://yandex.ru https://*.yandex.ru; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#2E671F">
 <meta name="robots" content="noindex">
@@ -155,6 +157,7 @@ table.mt tr.tot td{font-weight:700;border-top:2px solid var(--line)}
 </style>
 <link rel="stylesheet" href="tema.css">
 <script src="tema.js"></script>
+<script src="budget.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -167,10 +170,11 @@ table.mt tr.tot td{font-weight:700;border-top:2px solid var(--line)}
       <button role="tab" id="tab-sum" aria-selected="true" data-v="sum">Сводка</button>
       <button role="tab" id="tab-obj" aria-selected="false" data-v="obj">Объекты</button>
       <button role="tab" id="tab-feed" aria-selected="false" data-v="feed">Лента<span class="cnt" id="new-cnt" hidden></span></button>
+      <button role="tab" id="tab-bud" aria-selected="false" data-v="bud">Бюджет</button>
     </nav>
   </header>
   <div id="status" class="banner" hidden></div>
-  <section class="card">
+  <section class="card" id="dcard">
     <div class="dnav">
       <button type="button" class="btn" id="d-prev" aria-label="Предыдущий день">‹</button>
       <input type="date" id="d-date" aria-label="Дата">
@@ -201,6 +205,7 @@ table.mt tr.tot td{font-weight:700;border-top:2px solid var(--line)}
   <div id="v-feed" hidden>
     <section class="card"><h2>Рапорты <span>за 3 дня до выбранной даты</span></h2><div id="feed-out"></div></section>
   </div>
+  <div id="v-bud" hidden></div>
   <div class="foot">Данные из базы рапортов. Пока страница открыта, она обновляется каждые 5 минут.</div>
 </div>
 <script>
@@ -235,6 +240,7 @@ const OVERRIDE={
  shum:{mgr:"Прудник Л.Д.",fm:"Сиренко Д.В., Бакрадзе Д.В."}
 };
 const NOMGR="Не назначен";
+window.KRM_MANAGERS=MANAGERS.slice();
 const $=id=>document.getElementById(id);
 const sget=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 const sset=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
@@ -301,7 +307,7 @@ function setF(k,v){F[k]=v;sset("raport2-d"+({st:"st",mg:"mgr",rg:"reg"})[k],v);r
 function seg(box,items,key){box.innerHTML="";items.forEach(([v,t,n])=>{const b=el("button",null,t);b.type="button";b.setAttribute("aria-pressed",String(F[key]===v));
   if(n!=null)b.appendChild(el("small",null,String(n)));b.onclick=()=>setF(key,v);box.appendChild(b);});}
 function drawFilters(){
-  const on=view!=="sum";$("flt").hidden=!on;if(!on||!D)return;
+  const on=view==="obj"||view==="feed";$("flt").hidden=!on;if(!on||!D)return;
   $("f-st-w").hidden=view!=="obj";
   const base=D.objects.filter(inReg);
   seg($("f-st"),[["work","В работе",D.objects.filter(o=>!isDone(o)&&inReg(o)&&inMg(o)).length],["done","Завершённые",D.objects.filter(o=>isDone(o)&&inReg(o)&&inMg(o)).length]],"st");
@@ -314,9 +320,21 @@ function drawFilters(){
   seg($("f-rg"),[["all","Все"],["msk","Москва",D.objects.filter(o=>o.M.region==="msk"&&inMg(o)&&stOf(o)).length],["reg","Регионы",D.objects.filter(o=>o.M.region==="reg"&&inMg(o)&&stOf(o)).length]],"rg");
 }
 
+/* ───── безопасная вставка HTML сводки: только разрешённые теги, без атрибутов, кроме class ───── */
+const OKTAG=new Set(["B","STRONG","I","EM","U","BR","P","DIV","SPAN","SMALL","UL","OL","LI","TABLE","THEAD","TBODY","TR","TD","TH","H2","H3","H4","HR"]);
+function safeHTML(box,html){
+  const tpl=document.createElement("template");tpl.innerHTML=html;
+  (function walk(n){[...n.childNodes].forEach(c=>{
+    if(c.nodeType===3)return;
+    if(c.nodeType!==1||!OKTAG.has(c.tagName)){if(c.nodeType===1&&!/^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED|SVG|MATH|TEMPLATE|LINK|META|FORM|IMG|VIDEO|AUDIO)$/.test(c.tagName)){walk(c);c.replaceWith(...c.childNodes);}else c.remove();return;}
+    [...c.attributes].forEach(a=>{if(a.name!=="class"&&a.name!=="colspan"&&a.name!=="rowspan")c.removeAttribute(a.name);});
+    walk(c);});})(tpl.content);
+  box.innerHTML="";box.appendChild(tpl.content);}
 /* ───── отрисовка ───── */
-function status(t,cls){const s=$("status");s.hidden=!t;s.className="banner"+(cls?" "+cls:"");s.textContent=t||"";}
-function show(v){view=v;["sum","obj","feed"].forEach(x=>{$("v-"+x).hidden=x!==v;$("tab-"+x).setAttribute("aria-selected",String(x===v));});sset("raport2-dtab",v);drawFilters();if(v==="feed")markSeen();}
+function status(t,cls){if(view==="bud")t="";const s=$("status");s.hidden=!t;s.className="banner"+(cls?" "+cls:"");s.textContent=t||"";}
+function show(v){view=v;["sum","obj","feed","bud"].forEach(x=>{$("v-"+x).hidden=x!==v;$("tab-"+x).setAttribute("aria-selected",String(x===v));});sset("raport2-dtab",v);
+  $("dcard").hidden=v==="bud";if(v==="bud"){$("status").hidden=true;if(window.KRMBudget)KRMBudget.open($("v-bud"));else{$("v-bud").textContent="Модуль бюджета не загрузился. Обновите страницу.";}}
+  drawFilters();if(v==="feed")markSeen();}
 const lastSeen=()=>sget("raport2-dseen")||"";
 function newCount(){if(!D)return 0;const s=lastSeen();return D.feed.filter(f=>f.savedAt&&f.savedAt>s).length;}
 function markSeen(){if(!D)return;const mx=D.feed.reduce((a,f)=>f.savedAt>a?f.savedAt:a,lastSeen());setTimeout(()=>{sset("raport2-dseen",mx);paintCnt();},4000);}
@@ -425,7 +443,7 @@ function renderSumMgr(){
   const dn=D.objects.filter(isDone).length;$("sum-sub").textContent=dn?"завершённых: "+dn:"";
 }
 function render(){
-  $("sum-out").innerHTML=D.digest.html.replace(/КРАШ МАШ/g,"КРАШМАШ");
+  safeHTML($("sum-out"),String(D.digest.html||"").replace(/КРАШ МАШ/g,"КРАШМАШ"));
   renderSumMgr();drawFilters();renderObjects();
   // лента
   const fo=$("feed-out");fo.innerHTML="";const s=lastSeen();
@@ -444,7 +462,7 @@ document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>show(b.datase
 $("d-copy").onclick=()=>{if(!D)return;const done=ok=>status(ok?"Текст скопирован":"Не удалось скопировать",ok?"okb":"bad");try{navigator.clipboard.writeText(D.digest.text).then(()=>done(true),()=>done(false));}catch(e){done(false);}};
 setInterval(()=>{if(!document.hidden)load(true);},300000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&D)load(true);});
-show(["sum","obj","feed"].includes(view)?view:"sum");load();
+show(["sum","obj","feed","bud"].includes(view)?view:"sum");load();
 })();
 </script>
 </body>
